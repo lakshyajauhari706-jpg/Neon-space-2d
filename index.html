@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Escape 2D | Senior Edition</title>
+    <style>
+        :root {
+            --neon-blue: #00f2ff;
+            --neon-pink: #ff007f;
+            --bg-dark: #020205;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--bg-dark);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            user-select: none;
+            touch-action: none;
+        }
+
+        canvas {
+            display: block;
+            background: radial-gradient(circle at center, #0a0a1a 0%, #020205 100%);
+        }
+
+        #ui {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            color: white;
+        }
+
+        .watermark {
+            position: absolute;
+            top: 15px;
+            left: 15px;
+            font-size: 10px;
+            letter-spacing: 2px;
+            opacity: 0.4;
+            font-weight: bold;
+        }
+
+        #hud {
+            display: flex;
+            justify-content: center;
+            padding-top: 20px;
+        }
+
+        .stats-bar {
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(0, 242, 255, 0.2);
+            padding: 10px 35px;
+            border-radius: 50px;
+            display: flex;
+            gap: 40px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+
+        .stat-item { text-align: center; }
+        .label { font-size: 9px; text-transform: uppercase; opacity: 0.6; display: block; letter-spacing: 1px; }
+        .value { font-size: 24px; font-weight: 900; font-family: monospace; }
+        #cur-score { color: var(--neon-blue); }
+        #best-score { color: var(--neon-pink); }
+
+        .screen {
+            position: absolute;
+            inset: 0;
+            background: rgba(0,0,0,0.85);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+            backdrop-filter: blur(6px);
+        }
+
+        .screen.active { display: flex; }
+
+        .menu-box {
+            background: #050510;
+            border: 2px solid var(--neon-blue);
+            padding: 50px;
+            border-radius: 40px;
+            text-align: center;
+            box-shadow: 0 0 50px rgba(0, 242, 255, 0.2);
+        }
+
+        h1 { font-size: 36px; letter-spacing: 8px; margin: 0 0 30px; color: var(--neon-blue); text-shadow: 0 0 10px var(--neon-blue); }
+
+        .btn-action {
+            background: var(--neon-blue);
+            color: black;
+            border: none;
+            padding: 18px 50px;
+            font-size: 20px;
+            font-weight: 800;
+            border-radius: 60px;
+            cursor: pointer;
+            box-shadow: 0 0 25px var(--neon-blue);
+            transition: 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+
+        .btn-action:active { transform: scale(0.9); }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div class="watermark">BY LAKSHYA TECH</div>
+        
+        <div id="hud">
+            <div class="stats-bar">
+                <div class="stat-item">
+                    <span class="label">Score</span>
+                    <span id="cur-score" class="value">0</span>
+                </div>
+                <div class="stat-item">
+                    <span class="label">Best</span>
+                    <span id="best-score" class="value">0</span>
+                </div>
+            </div>
+        </div>
+
+        <div id="screen-start" class="screen active">
+            <div class="menu-box">
+                <h1>NEON ESCAPE 2D</h1>
+                <button class="btn-action" onclick="game.launch()">LAUNCH</button>
+                <p style="margin-top:25px; opacity:0.5; font-size:13px; letter-spacing:1px;">TAP TO DIVE | GRAVITY LIFTS YOU</p>
+            </div>
+        </div>
+
+        <div id="screen-over" class="screen">
+            <div class="menu-box" style="border-color: var(--neon-pink)">
+                <h1 style="color: var(--neon-pink); text-shadow: 0 0 10px var(--neon-pink);">CRASHED</h1>
+                <p id="final-results" style="margin-bottom:30px; font-size:20px; font-weight:bold;"></p>
+                <button class="btn-action" style="background: var(--neon-pink); box-shadow: 0 0 25px var(--neon-pink);" onclick="game.launch()">RETRY</button>
+            </div>
+        </div>
+    </div>
+
+    <canvas id="stage"></canvas>
+
+<script>
+/**
+ * SENIOR GAME DEVELOPER IMPLEMENTATION
+ * Pure JS / Canvas API / Persistent LocalStorage
+ */
+
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+
+const PHYSICS = {
+    GRAVITY: -0.19,     // Inverted: Ship pulls upward
+    DIVE_FORCE: 5.2,    // Tap pulls ship downward
+    FRICTION: 0.985,
+    SCROLL_SPEED: 4.2,
+    PIPE_GAP: 200,
+    PIPE_SPAWN: 340
+};
+
+class GameEngine {
+    constructor() {
+        this.state = 'START';
+        this.score = 0;
+        
+        // CRITICAL: Load High Score from LocalStorage immediately on boot
+        const savedData = localStorage.getItem('neon_escape_best_vfinal');
+        this.bestScore = savedData ? parseInt(savedData) : 0;
+        
+        this.ship = { x: 0, y: 0, vy: 0, angle: 0, pulse: 0 };
+        this.pipes = [];
+        this.stars = [];
+        this.lastTick = 0;
+
+        this.init();
+    }
+
+    init() {
+        this.resize();
+        window.addEventListener('resize', () => this.resize());
+        
+        // Background layer
+        for(let i=0; i<80; i++) {
+            this.stars.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                size: Math.random() * 2 + 0.5,
+                speed: Math.random() * 0.4 + 0.1
+            });
+        }
+
+        // Action Trigger
+        const trigger = (e) => {
+            if(this.state === 'PLAYING') this.dive();
+        };
+        window.addEventListener('mousedown', trigger);
+        window.addEventListener('touchstart', (e) => {
+            if(e.target.closest('button')) return;
+            e.preventDefault();
+            trigger();
+        }, { passive: false });
+
+        this.updateHUD();
+        requestAnimationFrame((t) => this.run(t));
+    }
+
+    resize() {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+    }
+
+    updateHUD() {
+        document.getElementById('cur-score').innerText = this.score;
+        document.getElementById('best-score').innerText = this.bestScore;
+    }
+
+    launch() {
+        this.state = 'PLAYING';
+        this.score = 0;
+        this.pipes = [];
+        this.ship = {
+            x: canvas.width * 0.22,
+            y: canvas.height * 0.5,
+            vy: 0,
+            angle: 0,
+            pulse: 0
+        };
+        document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+        this.updateHUD();
+    }
+
+    dive() {
+        this.ship.vy = PHYSICS.DIVE_FORCE;
+    }
+
+    gameOver() {
+        this.state = 'GAMEOVER';
+        
+        // PERMANENT SAVE: Only update if new score is higher
+        if(this.score > this.bestScore) {
+            this.bestScore = this.score;
+            localStorage.setItem('neon_escape_best_vfinal', this.bestScore);
+        }
+        
+        document.getElementById('final-results').innerHTML = `Score: <span style="color:var(--neon-blue)">${this.score}</span><br>Best: <span style="color:var(--neon-pink)">${this.bestScore}</span>`;
+        document.getElementById('screen-over').classList.add('active');
+        this.updateHUD();
+    }
+
+    tick(dt) {
+        if(this.state !== 'PLAYING') return;
+
+        // Ship Mechanics
+        this.ship.vy += PHYSICS.GRAVITY; // Upward pull
+        this.ship.vy *= PHYSICS.FRICTION;
+        this.ship.y += this.ship.vy;
+        this.ship.angle = Math.atan2(this.ship.vy, 14) * 0.6;
+        this.ship.pulse += 0.25;
+
+        // Collision: Bounds
+        if(this.ship.y < 0 || this.ship.y > canvas.height) this.gameOver();
+
+        // Obstacles
+        if(this.pipes.length === 0 || this.pipes[this.pipes.length-1].x < canvas.width - PHYSICS.PIPE_SPAWN) {
+            const gapPos = Math.random() * (canvas.height - PHYSICS.PIPE_GAP - 160) + 80;
+            this.pipes.push({ x: canvas.width, y: gapPos, hit: false });
+        }
+
+        this.pipes.forEach(p => {
+            p.x -= PHYSICS.SCROLL_SPEED;
+            
+            // Collision: Pipe (Ship nose is oval, approx 20px radius)
+            if(this.ship.x + 22 > p.x && this.ship.x - 22 < p.x + 70) {
+                if(this.ship.y - 12 < p.y || this.ship.y + 12 > p.y + PHYSICS.PIPE_GAP) {
+                    this.gameOver();
+                }
+            }
+
+            // Scoring
+            if(!p.hit && p.x < this.ship.x) {
+                p.hit = true;
+                this.score++;
+                this.updateHUD();
+            }
+        });
+
+        this.pipes = this.pipes.filter(p => p.x > -100);
+    }
+
+    render() {
+        ctx.fillStyle = '#020208';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        // Starfield
+        ctx.fillStyle = 'white';
+        this.stars.forEach(s => {
+            s.x -= s.speed;
+            if(s.x < 0) s.x = canvas.width;
+            ctx.globalAlpha = 0.4;
+            ctx.fillRect(s.x, s.y, s.size, s.size);
+        });
+        ctx.globalAlpha = 1;
+
+        // Pipes
+        this.pipes.forEach(p => {
+            ctx.save();
+            ctx.shadowBlur = 18;
+            ctx.shadowColor = '#ff007f';
+            ctx.strokeStyle = '#ff007f';
+            ctx.lineWidth = 4;
+            ctx.strokeRect(p.x, -25, 70, p.y + 25);
+            ctx.strokeRect(p.x, p.y + PHYSICS.PIPE_GAP, 70, canvas.height + 25);
+            ctx.restore();
+        });
+
+        if(this.state === 'START' || this.state === 'GAMEOVER') return;
+
+        // Ship (OVAL NOSE DESIGN)
+        const s = this.ship;
+        ctx.save();
+        ctx.translate(s.x, s.y);
+        ctx.rotate(s.angle);
+
+        // Engine Glow
+        const flm = 12 + Math.sin(s.pulse) * 7;
+        const g = ctx.createLinearGradient(-22, 0, -22-flm, 0);
+        g.addColorStop(0, '#00f2ff'); g.addColorStop(1, 'transparent');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.moveTo(-18, -8); ctx.lineTo(-18-flm*1.5, 0); ctx.lineTo(-18, 8); ctx.fill();
+
+        // Main Hull
+        ctx.shadowBlur = 20; ctx.shadowColor = '#00f2ff';
+        ctx.strokeStyle = '#00f2ff';
+        ctx.fillStyle = '#101015';
+        ctx.lineWidth = 3;
+
+        // DRAWING OVAL FRONT
+        ctx.beginPath();
+        // Nose Oval
+        ctx.ellipse(20, 0, 20, 12, 0, 0, Math.PI * 2);
+        // Boxy rear for stability
+        ctx.rect(-22, -12, 28, 24);
+        ctx.fill();
+        ctx.stroke();
+
+        // Cockpit Window
+        ctx.fillStyle = 'rgba(0, 242, 255, 0.35)';
+        ctx.beginPath(); ctx.ellipse(12, -3, 9, 5, 0, 0, Math.PI * 2); ctx.fill();
+
+        ctx.restore();
+    }
+
+    run(time) {
+        const dt = time - this.lastTick;
+        this.lastTick = time;
+        this.tick(dt);
+        this.render();
+        requestAnimationFrame((t) => this.run(t));
+    }
+}
+
+// Instance Launch
+const game = new GameEngine();
+</script>
+</body>
+</html>
+
